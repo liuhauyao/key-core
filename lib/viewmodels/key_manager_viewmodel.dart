@@ -162,37 +162,43 @@ class KeyManagerViewModel extends BaseViewModel {
     }
   }
 
-  /// 重新加密所有明文存储的密钥
-  /// 当用户首次设置主密码时，需要将所有明文密钥加密
-  Future<bool> reEncryptAllPlaintextKeys() async {
+  /// 将所有密钥从 [oldEncryptionKey]（可空，含明文）重加密到 [newEncryptionKey]。
+  /// 用于：首次默认 Keychain 加密迁移、设置主密码、修改主密码、清除主密码后切回 Keychain 默认加密。
+  Future<bool> reEncryptAllKeys({
+    String? oldEncryptionKey,
+    required String? newEncryptionKey,
+  }) async {
     return await executeAsync(() async {
-          final hasPassword = await _authService.hasMasterPassword();
-          if (!hasPassword) {
-            // 如果没有设置主密码，不需要重新加密
-            return true;
-          }
-
-          final encryptionKey = await _authService.getEncryptionKey();
-          if (encryptionKey == null) {
+          if (newEncryptionKey == null || newEncryptionKey.isEmpty) {
             return false;
           }
+          if (oldEncryptionKey != null && oldEncryptionKey == newEncryptionKey) {
+            return await _migratePlaintextKeysInPlace(newEncryptionKey);
+          }
 
-          int reEncryptedCount = 0;
+          final currentKeys = await _databaseService.getAllKeys();
+          var changedKeys = 0;
 
-          // 遍历所有密钥（逐把判断是否明文）
-          for (final key in _allKeys) {
+          for (final key in currentKeys) {
             var changed = false;
             final entries = <KeyEntry>[];
             for (final entry in key.keyEntries) {
-              if (isEncryptedValue(entry.value)) {
-                entries.add(entry);
-                continue;
+              var plain = entry.value;
+              if (isEncryptedValue(plain)) {
+                if (oldEncryptionKey == null || oldEncryptionKey.isEmpty) {
+                  entries.add(entry);
+                  continue;
+                }
+                try {
+                  plain = await _cryptService.decrypt(plain, oldEncryptionKey);
+                } catch (e) {
+                  print('重加密前解密失败 - ID: ${key.id}, 名称: ${key.name}, 错误: $e');
+                  entries.add(entry);
+                  continue;
+                }
               }
               try {
-                final encryptedValue = await _cryptService.encrypt(
-                  entry.value,
-                  encryptionKey,
-                );
+                final encryptedValue = await _cryptService.encrypt(plain, newEncryptionKey);
                 entries.add(entry.copyWith(value: encryptedValue));
                 changed = true;
               } catch (e) {
@@ -203,26 +209,73 @@ class KeyManagerViewModel extends BaseViewModel {
 
             if (!changed) continue;
             try {
-              final updatedKey = key.copyWith(
+              await _databaseService.updateKey(key.copyWith(
                 keyEntries: entries,
                 updatedAt: DateTime.now(),
-              );
-              await _databaseService.updateKey(updatedKey);
-              reEncryptedCount++;
+              ));
+              changedKeys++;
             } catch (e) {
               print('更新密钥失败 - ID: ${key.id}, 名称: ${key.name}, 错误: $e');
             }
           }
 
-          if (reEncryptedCount > 0) {
-            // 重新加载列表
-            await loadKeys();
-            print('已重新加密 $reEncryptedCount 个明文密钥');
+          if (changedKeys > 0) {
+            await loadKeys(showLoading: false);
+            print('已重加密 $changedKeys 把密钥');
           }
-
           return true;
         }) ??
         false;
+  }
+
+  /// 重新加密所有明文存储的密钥（兼容既有调用）
+  Future<bool> reEncryptAllPlaintextKeys() async {
+    final encryptionKey = await _authService.ensureEncryptionKey();
+    if (encryptionKey == null) return false;
+    return await _migratePlaintextKeysInPlace(encryptionKey);
+  }
+
+  /// 将数据库中尚为明文的条目无感迁移为加密存储（迁移前自动备份本地数据库）
+  Future<bool> _migratePlaintextKeysInPlace(String encryptionKey) async {
+    final keysToMigrate = _allKeys.where((k) => k.keyEntries.any((e) => !isEncryptedValue(e.value))).toList();
+    if (keysToMigrate.isEmpty) return true;
+
+    await _databaseService.backupBeforeEncryptionMigration();
+
+    var migrated = 0;
+    for (final key in keysToMigrate) {
+      var changed = false;
+      final entries = <KeyEntry>[];
+      for (final entry in key.keyEntries) {
+        if (isEncryptedValue(entry.value)) {
+          entries.add(entry);
+          continue;
+        }
+        try {
+          final enc = await _cryptService.encrypt(entry.value, encryptionKey);
+          entries.add(entry.copyWith(value: enc));
+          changed = true;
+        } catch (e) {
+          print('自动加密明文密钥失败 - ID: ${key.id}, 名称: ${key.name}, 错误: $e');
+          entries.add(entry);
+        }
+      }
+      if (!changed) continue;
+      try {
+        await _databaseService.updateKey(key.copyWith(
+          keyEntries: entries,
+          updatedAt: DateTime.now(),
+        ));
+        migrated++;
+      } catch (e) {
+        print('保存迁移密钥失败 - ID: ${key.id}, 错误: $e');
+      }
+    }
+
+    if (migrated > 0) {
+      _allKeys = await _databaseService.getAllKeys();
+    }
+    return true;
   }
 
   /// 初始化
@@ -234,10 +287,14 @@ class KeyManagerViewModel extends BaseViewModel {
     }
   }
 
-  /// 加载所有密钥
+  /// 加载所有密钥（Secure-by-Default：若系统 Keychain 可用，自动把历史明文密钥迁移为密文）
   Future<void> loadKeys({bool showLoading = true}) async {
     await executeAsync(() async {
       _allKeys = await _databaseService.getAllKeys();
+      final encryptionKey = await _authService.ensureEncryptionKey();
+      if (encryptionKey != null && _allKeys.any((k) => k.keyEntries.any((e) => !isEncryptedValue(e.value)))) {
+        await _migratePlaintextKeysInPlace(encryptionKey);
+      }
       await _refreshMaskCache();
       _updateFilteredKeys();
       await _updateStatistics();
@@ -424,9 +481,8 @@ class KeyManagerViewModel extends BaseViewModel {
   /// 添加密钥（逐把子密钥各自加密）
   Future<bool> addKey(AIKey key) async {
     return await executeAsync(() async {
-          // 检查是否设置了主密码
-          final hasPassword = await _authService.hasMasterPassword();
-          final encryptionKey = hasPassword ? await _authService.getEncryptionKey() : null;
+          // Secure-by-Default：优先使用主密码密钥，否则自动由系统 Keychain 托管随机密钥
+          final encryptionKey = await _authService.ensureEncryptionKey();
 
           final now = DateTime.now();
           final entries = <KeyEntry>[];
@@ -467,8 +523,7 @@ class KeyManagerViewModel extends BaseViewModel {
 
       // 逐把加密：仅对明文形态的子密钥加密（表单未改动的已密文密钥保持原样，
       // 避免二次加密破坏原值）
-      final hasPassword = await _authService.hasMasterPassword();
-      final encryptionKey = hasPassword ? await _authService.getEncryptionKey() : null;
+      final encryptionKey = await _authService.ensureEncryptionKey();
       final encryptedEntries = <KeyEntry>[];
       for (final entry in key.keyEntries) {
         encryptedEntries.add(entry.copyWith(

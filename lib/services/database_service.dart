@@ -135,6 +135,40 @@ class DatabaseService {
     throw DatabaseVersionTooNewException(oldVersion, newVersion);
   }
 
+  /// 明文密钥自动迁移为 Keychain 加密前备份数据库文件（仅对磁盘数据库生效，内存库跳过）。
+  Future<String?> backupBeforeEncryptionMigration() async {
+    try {
+      final override = debugDatabasePathOverride;
+      if (override != null && (override == inMemoryDatabasePath || override.isEmpty)) {
+        return null;
+      }
+      final dbPath = override ?? join((await getApplicationSupportDirectory()).path, AppConstants.databaseName);
+      final file = File(dbPath);
+      if (!file.existsSync()) return null;
+
+      final backupDir = Directory(join(dirname(dbPath), 'backups'));
+      await backupDir.create(recursive: true);
+      final stamp = DateTime.now().toIso8601String().replaceAll(':', '-');
+      final backupPath = join(backupDir.path, '${basename(dbPath)}.pre-encrypt.$stamp');
+      await file.copy(backupPath);
+
+      final backups = backupDir
+          .listSync()
+          .whereType<File>()
+          .where((f) => basename(f.path).startsWith('${basename(dbPath)}.pre-encrypt.'))
+          .toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
+      while (backups.length > maxMigrationBackups) {
+        try {
+          backups.removeAt(0).deleteSync();
+        } catch (_) {}
+      }
+      return backupPath;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 若数据库文件存在且版本低于 [targetVersion]，在迁移前复制一份备份。
   ///
   /// 备份位于数据库同目录的 `backups/` 下：
