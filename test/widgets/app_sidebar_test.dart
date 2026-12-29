@@ -1,6 +1,7 @@
 // AppSidebar（ui_redesign_plan §5.1 / §9）：只显示已启用工具；工具行显示当前密钥；选中态；
 // 进入设置后换成设置目录；窄窗口收为图标轨。
 import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:key_core/models/mcp_server.dart';
 import 'package:key_core/theme/kc_tokens.dart';
@@ -153,6 +154,32 @@ void main() {
         .descendant(of: find.byKey(const ValueKey('sidebar.claudeCode')), matching: find.byType(Tooltip))
         .first);
     expect(tip.message, 'Claude Code 当前使用：DeepSeek 主力');
+  });
+
+
+  testWidgets('侧栏工具 SVG 图标透明无圆形背景和边框，深色下单色图标自动着色', (tester) async {
+    await pumpSidebar(tester, brightness: Brightness.dark);
+    final claudeRow = find.byKey(const ValueKey('sidebar.claudeCode'));
+    final claudeLogo = tester.widget<KcToolLogo>(
+      find.descendant(of: claudeRow, matching: find.byType(KcToolLogo)),
+    );
+    expect(claudeLogo.bare, isTrue);
+    expect(
+      find.descendant(
+        of: find.descendant(of: claudeRow, matching: find.byType(KcToolLogo)),
+        matching: find.byType(KcLogoBox),
+      ),
+      findsNothing,
+    );
+
+    final codexRow = find.byKey(const ValueKey('sidebar.codex'));
+    final codexSvg = tester.widget<SvgPicture>(
+      find.descendant(
+        of: find.descendant(of: codexRow, matching: find.byType(KcToolLogo)),
+        matching: find.byType(SvgPicture),
+      ),
+    );
+    expect(codexSvg.colorFilter, isNotNull);
   });
 
   testWidgets('深色模式下侧栏用 KcTokens.dark.sidebar', (tester) async {
