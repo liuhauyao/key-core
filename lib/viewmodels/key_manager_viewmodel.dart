@@ -4,6 +4,9 @@ import '../models/platform_type.dart';
 import '../models/platform_category.dart';
 import '../models/mcp_server.dart' show AiToolType;
 import '../services/database_service.dart';
+import '../services/key_validation_service.dart';
+import '../services/balance_query_service.dart';
+import '../services/key_cache_service.dart';
 import '../services/crypt_service.dart';
 import '../services/auth_service.dart';
 import '../services/clipboard_service.dart';
@@ -22,6 +25,29 @@ import 'dart:io';
 import 'base_viewmodel.dart';
 
 /// 密钥管理ViewModel
+
+/// 单把密钥的健康与余额快照（用于钥匙包巡检条、卡片徽章与详情抽屉诊断）
+class KeyHealthSnapshot {
+  final int keyId;
+  final bool? isValid;
+  final int? latencyMs;
+  final String? message;
+  final String? balanceText;
+  final double? balanceAmount;
+  final DateTime checkedAt;
+
+  const KeyHealthSnapshot({
+    required this.keyId,
+    this.isValid,
+    this.latencyMs,
+    this.message,
+    this.balanceText,
+    this.balanceAmount,
+    required this.checkedAt,
+  });
+
+  bool get isLowBalance => balanceAmount != null && balanceAmount! < 10.0;
+}
 class KeyManagerViewModel extends BaseViewModel {
   final DatabaseService _databaseService = DatabaseService.instance;
   final CryptService _cryptService = CryptService();
@@ -305,7 +331,7 @@ class KeyManagerViewModel extends BaseViewModel {
   /// 逐把子密钥判断，缓存键为 `id#entryIndex`。
   Future<void> _refreshMaskCache() async {
     KeyMaskCache.clear();
-    for (final k in _allKeys) {
+    for (final k in allKeys) {
       if (k.id == null) continue;
       final entries = k.keyEntries;
       for (var i = 0; i < entries.length; i++) {
@@ -1858,7 +1884,168 @@ class KeyManagerViewModel extends BaseViewModel {
       }
     }
   }
+
+  // ───────────────────────────── 批量健康巡检与余额刷新 ─────────────────────────────
+  final KeyValidationService _validationService = KeyValidationService();
+  final BalanceQueryService _balanceQueryService = BalanceQueryService();
+  final KeyCacheService _keyCacheService = KeyCacheService();
+
+  final Map<int, KeyHealthSnapshot> _healthSnapshots = {};
+  bool _isHealthChecking = false;
+  int _healthCheckCompleted = 0;
+  int _healthCheckTotal = 0;
+  DateTime? _lastHealthCheckAt;
+
+  /// 仅供测试注入自定义单把巡检器，避免发真实网络请求
+  Future<KeyHealthSnapshot> Function(AIKey decryptedKey)? debugHealthChecker;
+
+  Map<int, KeyHealthSnapshot> get healthSnapshots => Map.unmodifiable(_healthSnapshots);
+  bool get isHealthChecking => _isHealthChecking;
+  int get healthCheckCompleted => _healthCheckCompleted;
+  int get healthCheckTotal => _healthCheckTotal;
+  DateTime? get lastHealthCheckAt => _lastHealthCheckAt;
+
+  /// 巡检概览计数：健康 / 预警（即将过期或余额低于 10）/ 失效（已过期或校验失败）/ 未检
+  ({int healthy, int warning, int invalid, int unchecked}) get healthSummary {
+    var healthy = 0;
+    var warning = 0;
+    var invalid = 0;
+    var unchecked = 0;
+    for (final k in _allKeys) {
+      final snap = k.id != null ? _healthSnapshots[k.id!] : null;
+      if (k.isExpired || snap?.isValid == false) {
+        invalid++;
+      } else if (k.isExpiringSoon || (snap != null && snap.isLowBalance)) {
+        warning++;
+      } else if (snap?.isValid == true) {
+        healthy++;
+      } else {
+        unchecked++;
+      }
+    }
+    return (healthy: healthy, warning: warning, invalid: invalid, unchecked: unchecked);
+  }
+
+  /// 对单把密钥执行连通性测活 + 余额查询，结果缓存并通知 UI
+  Future<KeyHealthSnapshot?> checkSingleKeyHealth(int keyId) async {
+    final decrypted = await getDecryptedKey(keyId);
+    if (decrypted == null) return null;
+    final snap = await _runSingleHealthCheck(decrypted);
+    _healthSnapshots[keyId] = snap;
+    _lastHealthCheckAt = snap.checkedAt;
+    notifyListeners();
+    return snap;
+  }
+
+  /// 一键并发批量巡检所有密钥（连通性 + 余额），默认 4 并发避免打满连接
+  Future<void> checkAllKeysHealth({int concurrency = 4}) async {
+    if (_isHealthChecking || allKeys.isEmpty) return;
+    final targets = allKeys.where((k) => k.id != null).toList();
+    if (targets.isEmpty) return;
+
+    _isHealthChecking = true;
+    _healthCheckCompleted = 0;
+    _healthCheckTotal = targets.length;
+    notifyListeners();
+
+    try {
+      var cursor = 0;
+      Future<void> worker() async {
+        while (true) {
+          if (cursor >= targets.length) break;
+          final key = targets[cursor++];
+          try {
+            final decrypted = await getDecryptedKey(key.id!);
+            if (decrypted != null) {
+              final snap = await _runSingleHealthCheck(decrypted);
+              _healthSnapshots[key.id!] = snap;
+            }
+          } catch (_) {}
+          _healthCheckCompleted++;
+          notifyListeners();
+        }
+      }
+
+      final workerCount = concurrency.clamp(1, targets.length);
+      await Future.wait(List.generate(workerCount, (_) => worker()));
+      _lastHealthCheckAt = DateTime.now();
+    } finally {
+      _isHealthChecking = false;
+      notifyListeners();
+    }
+  }
+
+  Future<KeyHealthSnapshot> _runSingleHealthCheck(AIKey decrypted) async {
+    if (debugHealthChecker != null) {
+      return await debugHealthChecker!(decrypted);
+    }
+    final sw = Stopwatch()..start();
+    bool? isValid;
+    String? message;
+    try {
+      final res = await _validationService.validateKey(key: decrypted).timeout(const Duration(seconds: 12));
+      sw.stop();
+      isValid = res.isValid;
+      message = res.message;
+      await _keyCacheService.saveValidationStatus(decrypted, res.isValid);
+    } catch (e) {
+      sw.stop();
+      isValid = false;
+      message = '校验超时或失败';
+    }
+
+    String? balanceText;
+    double? balanceAmount;
+    try {
+      if (await _balanceQueryService.supportsBalanceQuery(decrypted.platformType)) {
+        final bRes = await _balanceQueryService.queryBalance(key: decrypted).timeout(const Duration(seconds: 10));
+        if (bRes.success && bRes.balanceData != null) {
+          await _keyCacheService.saveBalance(decrypted, bRes.balanceData!);
+          final parsed = _extractBalanceSummary(bRes.balanceData!);
+          balanceText = parsed.$1;
+          balanceAmount = parsed.$2;
+        }
+      }
+    } catch (_) {}
+
+    return KeyHealthSnapshot(
+      keyId: decrypted.id!,
+      isValid: isValid,
+      latencyMs: sw.elapsedMilliseconds,
+      message: message,
+      balanceText: balanceText,
+      balanceAmount: balanceAmount,
+      checkedAt: DateTime.now(),
+    );
+  }
+
+  (String?, double?) _extractBalanceSummary(Map<String, dynamic> data) {
+    if (data['balance_infos'] is List && (data['balance_infos'] as List).isNotEmpty) {
+      final info = (data['balance_infos'] as List).first;
+      if (info is Map) {
+        final total = double.tryParse((info['total_balance'] ?? '').toString());
+        final currency = (info['currency'] ?? 'CNY').toString().toUpperCase();
+        final symbol = currency == 'USD' ? r'$' : '¥';
+        if (total != null) return (symbol + total.toStringAsFixed(2), total);
+      }
+    }
+    if (data['data'] is Map) {
+      final d = data['data'] as Map;
+      final total = double.tryParse((d['totalBalance'] ?? d['balance'] ?? '').toString());
+      if (total != null) return ('¥' + total.toStringAsFixed(2), total);
+    }
+    for (final k in const ['hard_limit_usd', 'system_hard_limit_usd', 'soft_limit_usd']) {
+      final usd = double.tryParse((data[k] ?? '').toString());
+      if (usd != null) return (r'$' + usd.toStringAsFixed(2), usd);
+    }
+    for (final k in const ['total_balance', 'balance', 'available_balance', 'credit_balance']) {
+      final v = double.tryParse((data[k] ?? '').toString());
+      if (v != null) return ('¥' + v.toStringAsFixed(2), v);
+    }
+    return (null, null);
+  }
 }
+
 
 /// 某工具当前生效的密钥引用：卡片 id + 卡片内子密钥下标
 class ActiveKeyRef {
