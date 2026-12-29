@@ -123,7 +123,7 @@ class KcLogoBox extends StatelessWidget {
 }
 
 /// 该工具 logo 是否为单色 SVG（裸露渲染时需随明暗主题着色）
-bool kcToolLogoIsMonochrome(AiToolType tool) => !kcToolLogoAsset(tool).endsWith('-color.svg');
+bool kcToolLogoIsMonochrome(AiToolType tool) => !kcToolLogoAsset(tool).contains('-color.');
 
 /// 工具 logo。默认带圆形白底；`bare: true` 时透明裸露显示（用于侧栏，无圆形背景与边框，深色下自动适配单色图标）。
 /// Claude Desktop 在右下角叠一个小屏幕角标，与 Claude Code 区分。
