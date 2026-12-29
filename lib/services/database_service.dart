@@ -142,9 +142,18 @@ class DatabaseService {
       if (override != null && (override == inMemoryDatabasePath || override.isEmpty)) {
         return null;
       }
-      final dbPath = override ?? join((await getApplicationSupportDirectory()).path, AppConstants.databaseName);
+      // 与 _initDatabase 保持一致：数据库位于应用文档目录（此前误用 Application Support，导致真实环境备份从未生成）
+      final dbPath = override ?? join((await getApplicationDocumentsDirectory()).path, AppConstants.databaseName);
       final file = File(dbPath);
       if (!file.existsSync()) return null;
+
+      // 若处于 WAL 模式，先把 WAL 合并回主库文件，保证备份完整
+      try {
+        final db = _database;
+        if (db != null && db.isOpen) {
+          await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+        }
+      } catch (_) {}
 
       final backupDir = Directory(join(dirname(dbPath), 'backups'));
       await backupDir.create(recursive: true);
