@@ -519,6 +519,104 @@ class KeyDetailsDialogState extends State<KeyDetailsDialog> {
     );
   }
 
+  bool _checkingHealth = false;
+
+  Widget _buildHealthDiagnosticCard(BuildContext context) {
+    final cs = ShadTheme.of(context).colorScheme;
+    final kc = context.kc;
+    final snap = _key.id != null ? widget.viewModel.healthSnapshots[_key.id!] : null;
+
+    final statusText = _key.isExpired
+        ? '已过期'
+        : snap?.isValid == true
+            ? (snap?.latencyMs != null ? '200 OK · ' + snap!.latencyMs.toString() + 'ms' : '有效')
+            : snap?.isValid == false
+                ? (snap?.message ?? '鉴权失败')
+                : '未测活';
+    final statusColor = (_key.isExpired || snap?.isValid == false)
+        ? kc.dangerText
+        : snap?.isValid == true
+            ? kc.okText
+            : kc.text2;
+
+    final balanceText = snap?.balanceText ?? '—';
+    final expiryText = _key.expiryDate != null
+        ? (_key.isExpired
+            ? '已过期'
+            : _key.expiryDate!.difference(DateTime.now()).inDays.clamp(0, 9999).toString() + ' 天后')
+        : '长期有效';
+
+    Widget cell(String title, String value, Color valueColor) => Expanded(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: cs.background,
+              borderRadius: BorderRadius.circular(KcRadius.control),
+              border: Border.all(color: cs.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: KcType.caption.copyWith(color: kc.text2, fontSize: 11)),
+                const SizedBox(height: 3),
+                Text(value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: KcType.strong.copyWith(color: valueColor, fontSize: 13)),
+              ],
+            ),
+          ),
+        );
+
+    return Container(
+      key: const ValueKey('keyDetails.healthCard'),
+      padding: const EdgeInsets.all(KcSpace.x3),
+      decoration: BoxDecoration(
+        color: kc.subtle,
+        borderRadius: BorderRadius.circular(KcRadius.panel),
+        border: Border.all(color: cs.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text('实时健康与余额诊断', style: KcType.caption.copyWith(color: cs.foreground, fontWeight: FontWeight.w600)),
+              const Spacer(),
+              if (_key.id != null)
+                ShadButton.outline(
+                  key: const ValueKey('keyDetails.checkHealth'),
+                  height: 24,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  onPressed: _checkingHealth
+                      ? null
+                      : () async {
+                          setState(() => _checkingHealth = true);
+                          try {
+                            await widget.viewModel.checkSingleKeyHealth(_key.id!);
+                          } finally {
+                            if (mounted) setState(() => _checkingHealth = false);
+                          }
+                        },
+                  child: Text(_checkingHealth ? '测活中…' : '立即测活', style: KcType.badge.copyWith(color: kc.actionText)),
+                ),
+            ],
+          ),
+          const SizedBox(height: KcSpace.x2),
+          Row(
+            children: [
+              cell('可用余额', balanceText, snap?.isLowBalance == true ? kc.warnText : kc.okText),
+              const SizedBox(width: KcSpace.x2),
+              cell('连通状态', statusText, statusColor),
+              const SizedBox(width: KcSpace.x2),
+              cell('有效期', expiryText, _key.isExpired ? kc.dangerText : (_key.isExpiringSoon ? kc.warnText : cs.foreground)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _body(BuildContext context, AppLocalizations? l) {
     final cs = ShadTheme.of(context).colorScheme;
     final kc = context.kc;
@@ -534,6 +632,8 @@ class KeyDetailsDialogState extends State<KeyDetailsDialog> {
           _entrySelector(context, l),
           const SizedBox(height: KcSpace.x3),
         ],
+        _buildHealthDiagnosticCard(context),
+        const SizedBox(height: KcSpace.x4),
         _label(context, l?.keyValue ?? 'API 密钥'),
         _field(
           context,
@@ -659,7 +759,31 @@ class KeyDetailsDialogState extends State<KeyDetailsDialog> {
 
     Widget status;
     if (!on) {
-      status = Text(l?.notEnabled ?? '未启用', style: KcType.caption.copyWith(color: cs.mutedForeground));
+      if (t != AiToolType.openclaw && widget.onSwitchTool != null && widget.onToggleTool != null) {
+        status = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(l?.notEnabled ?? '未启用', style: KcType.caption.copyWith(color: cs.mutedForeground)),
+            const SizedBox(width: 6),
+            ShadButton.outline(
+              key: ValueKey('keyDetails.oneStepSwitch.' + t.value),
+              height: 26,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              foregroundColor: kc.actionText,
+              onPressed: () async {
+                final updated = await widget.onToggleTool!(_key, t, true);
+                if (updated != null && mounted) {
+                  setState(() => _key = updated);
+                  widget.onSwitchTool!(t);
+                }
+              },
+              child: Text('立即切换', style: KcType.caption.copyWith(fontWeight: FontWeight.w500)),
+            ),
+          ],
+        );
+      } else {
+        status = Text(l?.notEnabled ?? '未启用', style: KcType.caption.copyWith(color: cs.mutedForeground));
+      }
     } else if (active) {
       status = _pill(context, '● ${l?.statusActive ?? '生效中'}', kc.okText, kc.okSoft);
     } else if (t == AiToolType.openclaw || widget.onSwitchTool == null) {
