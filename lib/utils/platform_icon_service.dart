@@ -53,6 +53,9 @@ class PlatformIconService {
     'bailing': 'bailing-color.png',
     'dmxapi': 'dmxapi-color.svg',
     'packycode': 'packycode.svg',
+    'alibaba': 'alibabacloud-color.svg',
+    'bytedance': 'bytedance-color.svg',
+    'anyrouter': 'newapi-color.svg',
   };
 
   /// 获取平台图标文件名（配置优先，其次 [builtinIconFallbacks]；都没有返回 null）
