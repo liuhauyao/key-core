@@ -45,8 +45,8 @@ class CloudConfigService {
 
   /// 随应用打包的 assets/config/app_config.json 的 version / lastUpdated。
   /// 修改该文件时必须同步更新（app_config_schema_test 会校验）。
-  static const String bundledConfigVersion = '1.2.0';
-  static const String bundledConfigLastUpdated = '2026-10-10T12:00:00.000000';
+  static const String bundledConfigVersion = '1.3.0';
+  static const String bundledConfigLastUpdated = '2026-12-29T12:00:00.000000';
 
   /// 缓存相对自带配置的新旧：>0 更新，0 相同，<0 更旧（先比 version，再比 lastUpdated）。
   static int compareCacheWithBundled(CloudConfig cached,

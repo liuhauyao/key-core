@@ -161,7 +161,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     await settle(tester, rounds: 3);
     expect(vm.updateCalls.single.enableGemini, isTrue);
-    expect(find.descendant(of: cardFor(7), matching: byKey('toolChip.enabled.gemini')), findsOneWidget);
+    expect(find.descendant(of: cardFor(7), matching: byKey('toolChip.active.gemini')), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 6)); // 等 toast 消失，免得挡住菜单
     await settle(tester, rounds: 2);

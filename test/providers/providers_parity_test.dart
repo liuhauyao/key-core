@@ -53,9 +53,13 @@ void main() {
     final presets = data.providers;
 
     test('parses and contains the CC Switch v4.0.6 vendors', () {
-      expect(presets.length, greaterThanOrEqualTo(130));
+      expect(presets.length, greaterThanOrEqualTo(80));
       final ids = presets.map((p) => p.id).toSet();
-      expect(ids, containsAll(['deepSeek', 'zhipu', 'kimi', 'minimax', 'openRouter', 'siliconFlow']));
+      expect(ids, containsAll([
+        'deepSeek', 'zhipu', 'zhipuCodingPlan', 'kimi', 'minimax', 'minimaxMPlan',
+        'openRouter', 'siliconFlow', 'groq', 'fireworks', 'cerebras', 'sambanova',
+        'deepinfra', 'cloudflareAi', 'newApiRelay',
+      ]));
     });
 
     test('ids and platformTypes are unique', () {

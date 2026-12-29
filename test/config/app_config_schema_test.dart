@@ -145,6 +145,13 @@ void main() {
       });
     }
 
+
+    test('预设链接不含第三方返佣 / 竞品推广参数', () {
+      final rawText = File('assets/config/app_config.json').readAsStringSync();
+      final bad = RegExp(r'(cc-switch|ccswitch|aff=|invitecode=|ytag=)', caseSensitive: false);
+      expect(bad.allMatches(rawText).map((m) => m.group(0)).toList(), isEmpty);
+    });
+
     test('中国大陆合规：直连 OpenAI 的预设都能被地区过滤识别', () {
       for (final p in providers) {
         final urls = <String?>[

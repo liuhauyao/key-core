@@ -93,34 +93,49 @@ class _MasterPasswordDialogState extends State<MasterPasswordDialog> {
     try {
       final password = _passwordController.text.trim();
       
+      final oldEncryptionKey = await _authService.getEncryptionKey();
+
       if (password.isEmpty) {
-        // 清除主密码
-        await _authService.clearAuthData();
+        // 清除主密码但保留系统 Keychain 默认加密，避免回退明文且不丢失旧密文
+        final newDefaultKey = await _authService.clearMasterPasswordKeepKeychain();
+        if (mounted && newDefaultKey != null) {
+          try {
+            final viewModel = context.read<KeyManagerViewModel>();
+            await viewModel.reEncryptAllKeys(
+              oldEncryptionKey: oldEncryptionKey,
+              newEncryptionKey: newDefaultKey,
+            );
+          } catch (e) {
+            print('切回默认 Keychain 加密时出错: $e');
+          }
+        }
         if (mounted) {
           Navigator.pop(context, true);
-          final localizations = AppLocalizations.of(context);
-          showKcToast(context, localizations?.masterPasswordCleared ?? '已清除主密码，密钥将以明文存储', kind: KcToastKind.success);
+          showKcToast(context, '已清除主密码，密钥仍由系统 Keychain 加密保护', kind: KcToastKind.success);
         }
         return;
       }
 
       // 检查是否之前已经设置过主密码
       final hadPasswordBefore = await _authService.hasMasterPassword();
-      
-      // 设置主密码
+
+      // 设置主密码（使用随机盐 PBKDF2-HMAC-SHA256 派生新密钥）
       await _authService.setMasterPassword(
         password,
         skipValidation: _skipValidation,
       );
+      final newEncryptionKey = await _authService.getEncryptionKey();
 
-      // 如果是首次设置主密码，重新加密所有明文密钥
-      if (!hadPasswordBefore && mounted) {
+      // 无论是首次设置还是修改主密码，都把所有密钥从旧密钥重加密到新密钥
+      if (mounted && newEncryptionKey != null) {
         try {
           final viewModel = context.read<KeyManagerViewModel>();
-          await viewModel.reEncryptAllPlaintextKeys();
+          await viewModel.reEncryptAllKeys(
+            oldEncryptionKey: oldEncryptionKey,
+            newEncryptionKey: newEncryptionKey,
+          );
         } catch (e) {
           print('重新加密已有密钥时出错: $e');
-          // 即使重新加密失败，也不影响主密码设置成功
         }
       }
 
@@ -176,7 +191,7 @@ class _MasterPasswordDialogState extends State<MasterPasswordDialog> {
               Text(
                 _hasPassword
                     ? (localizations?.changePasswordDesc ?? '修改主密码后，所有密钥将使用新密码重新加密')
-                    : (localizations?.setPasswordDesc ?? '设置主密码后，所有密钥将加密存储。不设置则使用明文存储。'),
+                    : ('未设置主密码时密钥默认由系统 Keychain 加密保护；设置主密码可增加额外口令锁。'),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Colors.grey[600],
                     ),
@@ -213,7 +228,7 @@ class _MasterPasswordDialogState extends State<MasterPasswordDialog> {
                 obscureText: _obscurePassword,
                 decoration: InputDecoration(
                   labelText: localizations?.masterPasswordLabel ?? '主密码',
-                  hintText: localizations?.masterPasswordHint ?? '留空则清除主密码（明文存储）',
+                  hintText: '留空则清除主密码（仍由系统 Keychain 加密）',
                   prefixIcon: const Icon(Icons.lock),
                   suffixIcon: Row(
                     mainAxisSize: MainAxisSize.min,

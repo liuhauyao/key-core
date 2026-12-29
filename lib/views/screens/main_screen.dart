@@ -344,7 +344,7 @@ class _MainScreenState extends State<MainScreen> {
     final localizations = AppLocalizations.of(context);
     final currentIds = viewModel.currentKeyIds;
     final source = List<AIKey>.from(viewModel.keys);
-    final filtered = source.where((k) => _matchesSegment(k, _segment, currentIds)).toList();
+    final filtered = source.where((k) => _matchesSegment(k, _segment, currentIds, viewModel.healthSnapshots)).toList();
 
     return CallbackShortcuts(
       bindings: {
@@ -359,6 +359,7 @@ class _MainScreenState extends State<MainScreen> {
           children: [
             _buildKeyPageHeader(context, viewModel),
             // 管理模式不再插入横幅（form_v3.md §13）：提示只在副标题、管理按钮 tooltip 与底部悬浮栏
+            if (viewModel.allKeys.isNotEmpty) _buildHealthOverviewBar(context, viewModel),
             if (viewModel.allKeys.isNotEmpty) _buildFilterRow(context, viewModel, source, currentIds),
             Expanded(
               child: Stack(children: [
@@ -387,7 +388,12 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
-  static bool _matchesSegment(AIKey k, _KeySegment s, Map<AiToolType, int?> currentIds) {
+  static bool _matchesSegment(
+    AIKey k,
+    _KeySegment s,
+    Map<AiToolType, int?> currentIds, [
+    Map<int, KeyHealthSnapshot> health = const {},
+  ]) {
     switch (s) {
       case _KeySegment.all:
         return true;
@@ -396,8 +402,77 @@ class _MainScreenState extends State<MainScreen> {
       case _KeySegment.unused:
         return enabledToolsOf(k).isEmpty;
       case _KeySegment.attention:
-        return k.isExpired || k.isExpiringSoon;
+        final snap = k.id != null ? health[k.id!] : null;
+        return k.isExpired || k.isExpiringSoon || snap?.isValid == false || (snap?.isLowBalance ?? false);
     }
+  }
+
+  /// 顶部健康巡检概览条（与设计稿 01/02 对齐，管理模式下保持挂载以零位移）
+  Widget _buildHealthOverviewBar(BuildContext context, KeyManagerViewModel viewModel) {
+    final cs = ShadTheme.of(context).colorScheme;
+    final kc = context.kc;
+    final summary = viewModel.healthSummary;
+    final checking = viewModel.isHealthChecking;
+
+    Widget dotStat(Color color, String text) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(width: 7, height: 7, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+            const SizedBox(width: 6),
+            Text(text, style: KcType.caption.copyWith(color: cs.foreground, fontWeight: FontWeight.w500)),
+          ],
+        );
+
+    final hasChecked = viewModel.healthSnapshots.isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(KcSpace.page, KcSpace.x3, KcSpace.page, 0),
+      child: Container(
+        key: const ValueKey('keyGrid.healthBar'),
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: KcSpace.x3),
+        decoration: BoxDecoration(
+          color: cs.card,
+          borderRadius: BorderRadius.circular(KcRadius.panel),
+          border: Border.all(color: cs.border),
+        ),
+        child: Row(
+          children: [
+            if (!hasChecked && summary.warning == 0 && summary.invalid == 0)
+              Text(
+                '共 ${viewModel.allKeys.length} 把密钥 · 点击右侧一键巡检连通性与余额',
+                style: KcType.caption.copyWith(color: kc.text2),
+              )
+            else ...[
+              dotStat(kc.ok, '${summary.healthy} 把健康'),
+              const SizedBox(width: KcSpace.x4),
+              dotStat(kc.warn, '${summary.warning} 把需关注'),
+              const SizedBox(width: KcSpace.x4),
+              dotStat(kc.danger, '${summary.invalid} 把失效'),
+              if (summary.unchecked > 0) ...[
+                const SizedBox(width: KcSpace.x4),
+                Text('${summary.unchecked} 未检', style: KcType.caption.copyWith(color: kc.text2)),
+              ],
+            ],
+            const Spacer(),
+            ShadButton.outline(
+              key: const ValueKey('keyGrid.healthCheckBtn'),
+              height: 28,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              onPressed: checking ? null : () => viewModel.checkAllKeysHealth(),
+              leading: checking
+                  ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2))
+                  : Icon(Icons.health_and_safety_outlined, size: 14, color: kc.okText),
+              child: Text(
+                checking
+                    ? '巡检中 ${viewModel.healthCheckCompleted}/${viewModel.healthCheckTotal}'
+                    : '一键巡检与刷新余额',
+                style: KcType.caption.copyWith(color: kc.okText, fontWeight: FontWeight.w500),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildKeyPageHeader(BuildContext context, KeyManagerViewModel viewModel) {
@@ -594,7 +669,7 @@ class _MainScreenState extends State<MainScreen> {
 
   Widget _buildFilterRow(BuildContext context, KeyManagerViewModel viewModel, List<AIKey> source, Map<AiToolType, int?> ids) {
     final localizations = AppLocalizations.of(context);
-    int count(_KeySegment s) => source.where((k) => _matchesSegment(k, s, ids)).length;
+    int count(_KeySegment s) => source.where((k) => _matchesSegment(k, s, ids, viewModel.healthSnapshots)).length;
     final segments = [
       (_KeySegment.all, localizations?.segmentAll ?? '全部'),
       (_KeySegment.inUse, localizations?.segmentInUse ?? '正在使用'),
@@ -939,7 +1014,7 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
-  /// 卡片「＋」菜单里选「启用到 X」：直接打开 enable 标志（缺模型时转编辑页）
+  /// 卡片「＋」菜单或「⋯」一步切换：启用并直接切换到该工具（一步到位，省去先启用再切换）
   Future<void> _enableToolFromCard(BuildContext context, KeyManagerViewModel viewModel, AIKey key, AiToolType tool) async {
     if (key.id == null) return;
     final decrypted = await viewModel.getDecryptedKey(key.id!);
@@ -948,7 +1023,10 @@ class _MainScreenState extends State<MainScreen> {
       _showSnackBar(context, AppLocalizations.of(context)?.cannotDecryptKey ?? '无法解密密钥', isError: true);
       return;
     }
-    await _toggleToolForKey(context, viewModel, decrypted, tool, true, inSheet: false);
+    final updated = await _toggleToolForKey(context, viewModel, decrypted, tool, true, inSheet: false);
+    if (updated != null && tool != AiToolType.openclaw && mounted) {
+      await _switchToolFromCard(updated, tool);
+    }
   }
 
   /// 详情抽屉里的工具开关：只改 enableXxx（不写工具配置）。开启时若该工具还缺请求地址 / 模型，转去编辑页补全

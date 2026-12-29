@@ -98,8 +98,7 @@ class ImportService {
       }
 
       // 检查当前应用是否设置了主密码
-      final hasPassword = await _authService.hasMasterPassword();
-      final encryptionKey = hasPassword ? await _authService.getEncryptionKey() : null;
+      final encryptionKey = await _authService.ensureEncryptionKey();
 
       final importedKeys = <AIKey>[];
       final updatedKeys = <AIKey>[];
@@ -124,7 +123,7 @@ class ImportService {
 
           // 根据当前应用的主密码设置决定如何存储
           String finalKeyValue;
-          if (hasPassword && encryptionKey != null) {
+          if (encryptionKey != null) {
             // 如果当前应用设置了主密码，加密存储
             finalKeyValue = await _cryptService.encrypt(
               keyMap['key_value'] as String,
@@ -227,7 +226,7 @@ class ImportService {
             finalEntries = <KeyEntry>[];
             for (final e in parsedEntries) {
               final plain = e.value;
-              final stored = (hasPassword && encryptionKey != null && !plain.startsWith('{'))
+              final stored = (encryptionKey != null && !plain.startsWith('{'))
                   ? await _cryptService.encrypt(plain, encryptionKey)
                   : plain;
               finalEntries.add(e.copyWith(value: stored));

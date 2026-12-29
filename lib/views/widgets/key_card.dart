@@ -1080,7 +1080,39 @@ class _KeyCardState extends State<KeyCard> {
         SizedBox(
           height: 36,
           child: Row(children: [
-            KcPlatformLogo(platform: key.platformType, customIconFileName: key.icon, name: key.name),
+            Builder(builder: (context) {
+              final snap = _maybeHealthSnapshot(context);
+              Color? dotColor;
+              if (key.isExpired || snap?.isValid == false) {
+                dotColor = kc.danger;
+              } else if (key.isExpiringSoon || (snap?.isLowBalance ?? false)) {
+                dotColor = kc.warn;
+              } else if (snap?.isValid == true) {
+                dotColor = kc.ok;
+              }
+              final logo = KcPlatformLogo(platform: key.platformType, customIconFileName: key.icon, name: key.name);
+              if (dotColor == null) return logo;
+              return Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  logo,
+                  Positioned(
+                    right: -2,
+                    bottom: -2,
+                    child: Container(
+                      key: const ValueKey('keyCard.healthDot'),
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: dotColor,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: cs.card, width: 1.5),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            }),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
@@ -1379,6 +1411,19 @@ class _KeyCardState extends State<KeyCard> {
       if (!_isV3 && key.managementUrl != null)
         ('url', Icons.open_in_new, localizations?.openManagementUrl ?? '访问后台', widget.onOpenManagementUrl),
       null,
+      if (_isV3 && (widget.onSwitchTool != null || widget.onEnableTool != null)) ...[
+        for (final t in const [AiToolType.claudecode, AiToolType.claudeDesktop, AiToolType.codex, AiToolType.gemini])
+          if ((widget.currentKeyIds ?? _maybeCurrentKeyIds(context))[t] != key.id)
+            (
+              'switch.' + t.value,
+              Icons.swap_horiz_rounded,
+              '一步切到 ' + kcToolName(t),
+              enabledToolsOf(key).contains(t)
+                  ? (widget.onSwitchTool != null ? () => widget.onSwitchTool!(t) : null)
+                  : (widget.onEnableTool != null ? () => widget.onEnableTool!(t) : null),
+            ),
+        null,
+      ],
       if (widget.onCopyApiKey != null) ('copyKey', Icons.copy_outlined, localizations?.copyKey ?? '复制密钥', widget.onCopyApiKey),
       if (hasEndpoint)
         ('endpoint', Icons.link, localizations?.copyApiEndpoint ?? '复制请求地址', widget.onCopyApiEndpoint),
@@ -1437,6 +1482,37 @@ class _KeyCardState extends State<KeyCard> {
     final key = widget.aiKey;
     final out = <Widget>[];
     void add(Widget w) => out.add(Padding(padding: const EdgeInsets.only(right: KcSpace.x1_5), child: w));
+
+    // 实时健康巡检与余额 badge 优先
+    final snap = _maybeHealthSnapshot(context);
+    if (snap != null) {
+      if (snap.balanceText != null && snap.balanceText!.isNotEmpty) {
+        add(_StatusBadge(
+          key: const ValueKey('keyCard.healthBalance'),
+          text: '余额 ' + snap.balanceText!,
+          fg: snap.isLowBalance ? kc.warnText : kc.okText,
+          bg: snap.isLowBalance ? kc.warnSoft : kc.okSoft,
+        ));
+      }
+      if (snap.isValid == false) {
+        add(_StatusBadge(
+          key: const ValueKey('keyCard.healthInvalid'),
+          text: '已失效',
+          fg: kc.dangerText,
+          bg: kc.dangerSoft,
+          dot: kc.danger,
+        ));
+      } else if (snap.isValid == true && snap.balanceText == null) {
+        final ms = snap.latencyMs != null ? ' · ' + snap.latencyMs!.toString() + 'ms' : '';
+        add(_StatusBadge(
+          key: const ValueKey('keyCard.healthOk'),
+          text: '有效' + ms,
+          fg: kc.okText,
+          bg: kc.okSoft,
+          dot: kc.ok,
+        ));
+      }
+    }
 
     // 状态 badge 优先
     if (key.isExpired) {
@@ -1497,6 +1573,16 @@ class _KeyCardState extends State<KeyCard> {
       onSwitchTool: widget.cardMode == KeyCardMode.view ? widget.onSwitchTool : null,
       onEnableTool: widget.cardMode == KeyCardMode.view ? widget.onEnableTool : null,
     );
+  }
+
+  KeyHealthSnapshot? _maybeHealthSnapshot(BuildContext context) {
+    final id = widget.aiKey.id;
+    if (id == null) return null;
+    try {
+      return Provider.of<KeyManagerViewModel>(context).healthSnapshots[id];
+    } on ProviderNotFoundException {
+      return null;
+    }
   }
 
   Map<AiToolType, int?> _maybeCurrentKeyIds(BuildContext context) {

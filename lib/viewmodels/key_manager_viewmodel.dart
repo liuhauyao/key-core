@@ -4,6 +4,9 @@ import '../models/platform_type.dart';
 import '../models/platform_category.dart';
 import '../models/mcp_server.dart' show AiToolType;
 import '../services/database_service.dart';
+import '../services/key_validation_service.dart';
+import '../services/balance_query_service.dart';
+import '../services/key_cache_service.dart';
 import '../services/crypt_service.dart';
 import '../services/auth_service.dart';
 import '../services/clipboard_service.dart';
@@ -22,6 +25,29 @@ import 'dart:io';
 import 'base_viewmodel.dart';
 
 /// 密钥管理ViewModel
+
+/// 单把密钥的健康与余额快照（用于钥匙包巡检条、卡片徽章与详情抽屉诊断）
+class KeyHealthSnapshot {
+  final int keyId;
+  final bool? isValid;
+  final int? latencyMs;
+  final String? message;
+  final String? balanceText;
+  final double? balanceAmount;
+  final DateTime checkedAt;
+
+  const KeyHealthSnapshot({
+    required this.keyId,
+    this.isValid,
+    this.latencyMs,
+    this.message,
+    this.balanceText,
+    this.balanceAmount,
+    required this.checkedAt,
+  });
+
+  bool get isLowBalance => balanceAmount != null && balanceAmount! < 10.0;
+}
 class KeyManagerViewModel extends BaseViewModel {
   final DatabaseService _databaseService = DatabaseService.instance;
   final CryptService _cryptService = CryptService();
@@ -162,37 +188,43 @@ class KeyManagerViewModel extends BaseViewModel {
     }
   }
 
-  /// 重新加密所有明文存储的密钥
-  /// 当用户首次设置主密码时，需要将所有明文密钥加密
-  Future<bool> reEncryptAllPlaintextKeys() async {
+  /// 将所有密钥从 [oldEncryptionKey]（可空，含明文）重加密到 [newEncryptionKey]。
+  /// 用于：首次默认 Keychain 加密迁移、设置主密码、修改主密码、清除主密码后切回 Keychain 默认加密。
+  Future<bool> reEncryptAllKeys({
+    String? oldEncryptionKey,
+    required String? newEncryptionKey,
+  }) async {
     return await executeAsync(() async {
-          final hasPassword = await _authService.hasMasterPassword();
-          if (!hasPassword) {
-            // 如果没有设置主密码，不需要重新加密
-            return true;
-          }
-
-          final encryptionKey = await _authService.getEncryptionKey();
-          if (encryptionKey == null) {
+          if (newEncryptionKey == null || newEncryptionKey.isEmpty) {
             return false;
           }
+          if (oldEncryptionKey != null && oldEncryptionKey == newEncryptionKey) {
+            return await _migratePlaintextKeysInPlace(newEncryptionKey);
+          }
 
-          int reEncryptedCount = 0;
+          final currentKeys = await _databaseService.getAllKeys();
+          var changedKeys = 0;
 
-          // 遍历所有密钥（逐把判断是否明文）
-          for (final key in _allKeys) {
+          for (final key in currentKeys) {
             var changed = false;
             final entries = <KeyEntry>[];
             for (final entry in key.keyEntries) {
-              if (isEncryptedValue(entry.value)) {
-                entries.add(entry);
-                continue;
+              var plain = entry.value;
+              if (isEncryptedValue(plain)) {
+                if (oldEncryptionKey == null || oldEncryptionKey.isEmpty) {
+                  entries.add(entry);
+                  continue;
+                }
+                try {
+                  plain = await _cryptService.decrypt(plain, oldEncryptionKey);
+                } catch (e) {
+                  print('重加密前解密失败 - ID: ${key.id}, 名称: ${key.name}, 错误: $e');
+                  entries.add(entry);
+                  continue;
+                }
               }
               try {
-                final encryptedValue = await _cryptService.encrypt(
-                  entry.value,
-                  encryptionKey,
-                );
+                final encryptedValue = await _cryptService.encrypt(plain, newEncryptionKey);
                 entries.add(entry.copyWith(value: encryptedValue));
                 changed = true;
               } catch (e) {
@@ -203,26 +235,73 @@ class KeyManagerViewModel extends BaseViewModel {
 
             if (!changed) continue;
             try {
-              final updatedKey = key.copyWith(
+              await _databaseService.updateKey(key.copyWith(
                 keyEntries: entries,
                 updatedAt: DateTime.now(),
-              );
-              await _databaseService.updateKey(updatedKey);
-              reEncryptedCount++;
+              ));
+              changedKeys++;
             } catch (e) {
               print('更新密钥失败 - ID: ${key.id}, 名称: ${key.name}, 错误: $e');
             }
           }
 
-          if (reEncryptedCount > 0) {
-            // 重新加载列表
-            await loadKeys();
-            print('已重新加密 $reEncryptedCount 个明文密钥');
+          if (changedKeys > 0) {
+            await loadKeys(showLoading: false);
+            print('已重加密 $changedKeys 把密钥');
           }
-
           return true;
         }) ??
         false;
+  }
+
+  /// 重新加密所有明文存储的密钥（兼容既有调用）
+  Future<bool> reEncryptAllPlaintextKeys() async {
+    final encryptionKey = await _authService.ensureEncryptionKey();
+    if (encryptionKey == null) return false;
+    return await _migratePlaintextKeysInPlace(encryptionKey);
+  }
+
+  /// 将数据库中尚为明文的条目无感迁移为加密存储（迁移前自动备份本地数据库）
+  Future<bool> _migratePlaintextKeysInPlace(String encryptionKey) async {
+    final keysToMigrate = _allKeys.where((k) => k.keyEntries.any((e) => !isEncryptedValue(e.value))).toList();
+    if (keysToMigrate.isEmpty) return true;
+
+    await _databaseService.backupBeforeEncryptionMigration();
+
+    var migrated = 0;
+    for (final key in keysToMigrate) {
+      var changed = false;
+      final entries = <KeyEntry>[];
+      for (final entry in key.keyEntries) {
+        if (isEncryptedValue(entry.value)) {
+          entries.add(entry);
+          continue;
+        }
+        try {
+          final enc = await _cryptService.encrypt(entry.value, encryptionKey);
+          entries.add(entry.copyWith(value: enc));
+          changed = true;
+        } catch (e) {
+          print('自动加密明文密钥失败 - ID: ${key.id}, 名称: ${key.name}, 错误: $e');
+          entries.add(entry);
+        }
+      }
+      if (!changed) continue;
+      try {
+        await _databaseService.updateKey(key.copyWith(
+          keyEntries: entries,
+          updatedAt: DateTime.now(),
+        ));
+        migrated++;
+      } catch (e) {
+        print('保存迁移密钥失败 - ID: ${key.id}, 错误: $e');
+      }
+    }
+
+    if (migrated > 0) {
+      _allKeys = await _databaseService.getAllKeys();
+    }
+    return true;
   }
 
   /// 初始化
@@ -234,10 +313,14 @@ class KeyManagerViewModel extends BaseViewModel {
     }
   }
 
-  /// 加载所有密钥
+  /// 加载所有密钥（Secure-by-Default：若系统 Keychain 可用，自动把历史明文密钥迁移为密文）
   Future<void> loadKeys({bool showLoading = true}) async {
     await executeAsync(() async {
       _allKeys = await _databaseService.getAllKeys();
+      final encryptionKey = await _authService.ensureEncryptionKey();
+      if (encryptionKey != null && _allKeys.any((k) => k.keyEntries.any((e) => !isEncryptedValue(e.value)))) {
+        await _migratePlaintextKeysInPlace(encryptionKey);
+      }
       await _refreshMaskCache();
       _updateFilteredKeys();
       await _updateStatistics();
@@ -248,7 +331,7 @@ class KeyManagerViewModel extends BaseViewModel {
   /// 逐把子密钥判断，缓存键为 `id#entryIndex`。
   Future<void> _refreshMaskCache() async {
     KeyMaskCache.clear();
-    for (final k in _allKeys) {
+    for (final k in allKeys) {
       if (k.id == null) continue;
       final entries = k.keyEntries;
       for (var i = 0; i < entries.length; i++) {
@@ -424,9 +507,8 @@ class KeyManagerViewModel extends BaseViewModel {
   /// 添加密钥（逐把子密钥各自加密）
   Future<bool> addKey(AIKey key) async {
     return await executeAsync(() async {
-          // 检查是否设置了主密码
-          final hasPassword = await _authService.hasMasterPassword();
-          final encryptionKey = hasPassword ? await _authService.getEncryptionKey() : null;
+          // Secure-by-Default：优先使用主密码密钥，否则自动由系统 Keychain 托管随机密钥
+          final encryptionKey = await _authService.ensureEncryptionKey();
 
           final now = DateTime.now();
           final entries = <KeyEntry>[];
@@ -467,8 +549,7 @@ class KeyManagerViewModel extends BaseViewModel {
 
       // 逐把加密：仅对明文形态的子密钥加密（表单未改动的已密文密钥保持原样，
       // 避免二次加密破坏原值）
-      final hasPassword = await _authService.hasMasterPassword();
-      final encryptionKey = hasPassword ? await _authService.getEncryptionKey() : null;
+      final encryptionKey = await _authService.ensureEncryptionKey();
       final encryptedEntries = <KeyEntry>[];
       for (final entry in key.keyEntries) {
         encryptedEntries.add(entry.copyWith(
@@ -1803,7 +1884,168 @@ class KeyManagerViewModel extends BaseViewModel {
       }
     }
   }
+
+  // ───────────────────────────── 批量健康巡检与余额刷新 ─────────────────────────────
+  final KeyValidationService _validationService = KeyValidationService();
+  final BalanceQueryService _balanceQueryService = BalanceQueryService();
+  final KeyCacheService _keyCacheService = KeyCacheService();
+
+  final Map<int, KeyHealthSnapshot> _healthSnapshots = {};
+  bool _isHealthChecking = false;
+  int _healthCheckCompleted = 0;
+  int _healthCheckTotal = 0;
+  DateTime? _lastHealthCheckAt;
+
+  /// 仅供测试注入自定义单把巡检器，避免发真实网络请求
+  Future<KeyHealthSnapshot> Function(AIKey decryptedKey)? debugHealthChecker;
+
+  Map<int, KeyHealthSnapshot> get healthSnapshots => Map.unmodifiable(_healthSnapshots);
+  bool get isHealthChecking => _isHealthChecking;
+  int get healthCheckCompleted => _healthCheckCompleted;
+  int get healthCheckTotal => _healthCheckTotal;
+  DateTime? get lastHealthCheckAt => _lastHealthCheckAt;
+
+  /// 巡检概览计数：健康 / 预警（即将过期或余额低于 10）/ 失效（已过期或校验失败）/ 未检
+  ({int healthy, int warning, int invalid, int unchecked}) get healthSummary {
+    var healthy = 0;
+    var warning = 0;
+    var invalid = 0;
+    var unchecked = 0;
+    for (final k in _allKeys) {
+      final snap = k.id != null ? _healthSnapshots[k.id!] : null;
+      if (k.isExpired || snap?.isValid == false) {
+        invalid++;
+      } else if (k.isExpiringSoon || (snap != null && snap.isLowBalance)) {
+        warning++;
+      } else if (snap?.isValid == true) {
+        healthy++;
+      } else {
+        unchecked++;
+      }
+    }
+    return (healthy: healthy, warning: warning, invalid: invalid, unchecked: unchecked);
+  }
+
+  /// 对单把密钥执行连通性测活 + 余额查询，结果缓存并通知 UI
+  Future<KeyHealthSnapshot?> checkSingleKeyHealth(int keyId) async {
+    final decrypted = await getDecryptedKey(keyId);
+    if (decrypted == null) return null;
+    final snap = await _runSingleHealthCheck(decrypted);
+    _healthSnapshots[keyId] = snap;
+    _lastHealthCheckAt = snap.checkedAt;
+    notifyListeners();
+    return snap;
+  }
+
+  /// 一键并发批量巡检所有密钥（连通性 + 余额），默认 4 并发避免打满连接
+  Future<void> checkAllKeysHealth({int concurrency = 4}) async {
+    if (_isHealthChecking || allKeys.isEmpty) return;
+    final targets = allKeys.where((k) => k.id != null).toList();
+    if (targets.isEmpty) return;
+
+    _isHealthChecking = true;
+    _healthCheckCompleted = 0;
+    _healthCheckTotal = targets.length;
+    notifyListeners();
+
+    try {
+      var cursor = 0;
+      Future<void> worker() async {
+        while (true) {
+          if (cursor >= targets.length) break;
+          final key = targets[cursor++];
+          try {
+            final decrypted = await getDecryptedKey(key.id!);
+            if (decrypted != null) {
+              final snap = await _runSingleHealthCheck(decrypted);
+              _healthSnapshots[key.id!] = snap;
+            }
+          } catch (_) {}
+          _healthCheckCompleted++;
+          notifyListeners();
+        }
+      }
+
+      final workerCount = concurrency.clamp(1, targets.length);
+      await Future.wait(List.generate(workerCount, (_) => worker()));
+      _lastHealthCheckAt = DateTime.now();
+    } finally {
+      _isHealthChecking = false;
+      notifyListeners();
+    }
+  }
+
+  Future<KeyHealthSnapshot> _runSingleHealthCheck(AIKey decrypted) async {
+    if (debugHealthChecker != null) {
+      return await debugHealthChecker!(decrypted);
+    }
+    final sw = Stopwatch()..start();
+    bool? isValid;
+    String? message;
+    try {
+      final res = await _validationService.validateKey(key: decrypted).timeout(const Duration(seconds: 12));
+      sw.stop();
+      isValid = res.isValid;
+      message = res.message;
+      await _keyCacheService.saveValidationStatus(decrypted, res.isValid);
+    } catch (e) {
+      sw.stop();
+      isValid = false;
+      message = '校验超时或失败';
+    }
+
+    String? balanceText;
+    double? balanceAmount;
+    try {
+      if (await _balanceQueryService.supportsBalanceQuery(decrypted.platformType)) {
+        final bRes = await _balanceQueryService.queryBalance(key: decrypted).timeout(const Duration(seconds: 10));
+        if (bRes.success && bRes.balanceData != null) {
+          await _keyCacheService.saveBalance(decrypted, bRes.balanceData!);
+          final parsed = _extractBalanceSummary(bRes.balanceData!);
+          balanceText = parsed.$1;
+          balanceAmount = parsed.$2;
+        }
+      }
+    } catch (_) {}
+
+    return KeyHealthSnapshot(
+      keyId: decrypted.id!,
+      isValid: isValid,
+      latencyMs: sw.elapsedMilliseconds,
+      message: message,
+      balanceText: balanceText,
+      balanceAmount: balanceAmount,
+      checkedAt: DateTime.now(),
+    );
+  }
+
+  (String?, double?) _extractBalanceSummary(Map<String, dynamic> data) {
+    if (data['balance_infos'] is List && (data['balance_infos'] as List).isNotEmpty) {
+      final info = (data['balance_infos'] as List).first;
+      if (info is Map) {
+        final total = double.tryParse((info['total_balance'] ?? '').toString());
+        final currency = (info['currency'] ?? 'CNY').toString().toUpperCase();
+        final symbol = currency == 'USD' ? r'$' : '¥';
+        if (total != null) return (symbol + total.toStringAsFixed(2), total);
+      }
+    }
+    if (data['data'] is Map) {
+      final d = data['data'] as Map;
+      final total = double.tryParse((d['totalBalance'] ?? d['balance'] ?? '').toString());
+      if (total != null) return ('¥' + total.toStringAsFixed(2), total);
+    }
+    for (final k in const ['hard_limit_usd', 'system_hard_limit_usd', 'soft_limit_usd']) {
+      final usd = double.tryParse((data[k] ?? '').toString());
+      if (usd != null) return (r'$' + usd.toStringAsFixed(2), usd);
+    }
+    for (final k in const ['total_balance', 'balance', 'available_balance', 'credit_balance']) {
+      final v = double.tryParse((data[k] ?? '').toString());
+      if (v != null) return ('¥' + v.toStringAsFixed(2), v);
+    }
+    return (null, null);
+  }
 }
+
 
 /// 某工具当前生效的密钥引用：卡片 id + 卡片内子密钥下标
 class ActiveKeyRef {

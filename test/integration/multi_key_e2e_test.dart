@@ -215,7 +215,8 @@ void main() {
     expect(r.success, isTrue, reason: r.errors.join());
     final key = (await DatabaseService.instance.getAllKeys()).single;
     expect(key.keyEntries, hasLength(1));
-    expect(key.keyEntries.single.value, 'sk-legacy-9999');
+    expect(key.keyEntries.single.value.startsWith('{'), isTrue, reason: '默认由 Keychain 加密存储');
+    expect(await KeyManagerViewModel().decryptKeyValue(key.keyEntries.single.value), 'sk-legacy-9999');
     expect(key.hasMultipleKeys, isFalse);
     expect(await DatabaseService.instance.getKeyByNameAndPlatform('Legacy', 'DeepSeek'), isNotNull);
   });

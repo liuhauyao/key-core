@@ -223,8 +223,7 @@ class ClaudeConfigService {
     try {
       // 解密密钥值
       String apiKey = key.keyValue;
-      final hasPassword = await _authService.hasMasterPassword();
-      if (hasPassword && apiKey.startsWith('{')) {
+      if (apiKey.startsWith('{')) {
         final encryptionKey = await _authService.getEncryptionKey();
         if (encryptionKey != null) {
           apiKey = await _cryptService.decrypt(apiKey, encryptionKey);
