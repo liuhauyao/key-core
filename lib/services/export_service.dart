@@ -45,8 +45,7 @@ class ExportService {
       final keys = await _databaseService.getAllKeys();
 
       // 检查是否设置了主密码
-      final hasPassword = await _authService.hasMasterPassword();
-      final encryptionKey = hasPassword ? await _authService.getEncryptionKey() : null;
+      final encryptionKey = await _authService.getEncryptionKey();
 
       // 解密所有密钥值（如果有主密码）或直接使用明文
       final exportKeys = <Map<String, dynamic>>[];
@@ -55,7 +54,7 @@ class ExportService {
         try {
           String decryptedValue;
           
-          if (hasPassword && encryptionKey != null) {
+          if (encryptionKey != null) {
             // 如果设置了主密码，需要解密
             if (key.keyValue.startsWith('{')) {
               // 加密格式，需要解密

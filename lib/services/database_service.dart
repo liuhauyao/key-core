@@ -135,6 +135,49 @@ class DatabaseService {
     throw DatabaseVersionTooNewException(oldVersion, newVersion);
   }
 
+  /// 明文密钥自动迁移为 Keychain 加密前备份数据库文件（仅对磁盘数据库生效，内存库跳过）。
+  Future<String?> backupBeforeEncryptionMigration() async {
+    try {
+      final override = debugDatabasePathOverride;
+      if (override != null && (override == inMemoryDatabasePath || override.isEmpty)) {
+        return null;
+      }
+      // 与 _initDatabase 保持一致：数据库位于应用文档目录（此前误用 Application Support，导致真实环境备份从未生成）
+      final dbPath = override ?? join((await getApplicationDocumentsDirectory()).path, AppConstants.databaseName);
+      final file = File(dbPath);
+      if (!file.existsSync()) return null;
+
+      // 若处于 WAL 模式，先把 WAL 合并回主库文件，保证备份完整
+      try {
+        final db = _database;
+        if (db != null && db.isOpen) {
+          await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+        }
+      } catch (_) {}
+
+      final backupDir = Directory(join(dirname(dbPath), 'backups'));
+      await backupDir.create(recursive: true);
+      final stamp = DateTime.now().toIso8601String().replaceAll(':', '-');
+      final backupPath = join(backupDir.path, '${basename(dbPath)}.pre-encrypt.$stamp');
+      await file.copy(backupPath);
+
+      final backups = backupDir
+          .listSync()
+          .whereType<File>()
+          .where((f) => basename(f.path).startsWith('${basename(dbPath)}.pre-encrypt.'))
+          .toList()
+        ..sort((a, b) => a.path.compareTo(b.path));
+      while (backups.length > maxMigrationBackups) {
+        try {
+          backups.removeAt(0).deleteSync();
+        } catch (_) {}
+      }
+      return backupPath;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 若数据库文件存在且版本低于 [targetVersion]，在迁移前复制一份备份。
   ///
   /// 备份位于数据库同目录的 `backups/` 下：

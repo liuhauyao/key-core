@@ -10,6 +10,7 @@ import 'package:key_core/models/skill.dart';
 import 'package:key_core/services/database_service.dart';
 import 'package:key_core/services/export_service.dart';
 import 'package:key_core/services/import_service.dart';
+import 'package:key_core/viewmodels/key_manager_viewmodel.dart';
 import 'package:key_core/services/mcp_database_service.dart';
 import 'package:key_core/services/platform_registry.dart';
 import 'package:key_core/services/settings_service.dart';
@@ -139,7 +140,8 @@ void main() {
 
     final key = (await DatabaseService.instance.getAllKeys()).single;
     expect(key.platformType.id, 'deepSeek');
-    expect(key.keyValue, 'sk-ds');
+    expect(key.keyValue.startsWith('{'), isTrue, reason: '默认由 Keychain 加密存储');
+    expect(await KeyManagerViewModel().decryptKeyValue(key.keyValue), 'sk-ds');
     expect(key.claudeDesktopModel, 'deepseek-v4-pro');
     expect(key.geminiModel, 'gemini-x');
     expect(await McpDatabaseService().getServerApps('fetch'), {AiToolType.claudecode, AiToolType.hermes});
