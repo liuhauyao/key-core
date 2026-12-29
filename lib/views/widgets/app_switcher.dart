@@ -232,7 +232,7 @@ class AppSidebar extends StatelessWidget {
     final skillsCount = _maybeCount<SkillsViewModel>(context, (v) => v.allSkills.length);
 
     Widget leadingFor(AppType app) {
-      if (app.tool != null) return KcToolLogo(tool: app.tool!, size: 18);
+      if (app.tool != null) return KcToolLogo(tool: app.tool!, size: 18, bare: true);
       final selected = app == activeApp;
       return Icon(app.icon, size: 16, color: selected ? cs.foreground : kc.text2);
     }

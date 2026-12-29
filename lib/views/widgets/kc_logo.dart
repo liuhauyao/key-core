@@ -122,29 +122,44 @@ class KcLogoBox extends StatelessWidget {
   }
 }
 
-/// 工具 logo（圆形白底）。Claude Desktop 在右下角叠一个小屏幕角标，与 Claude Code 区分。
+/// 该工具 logo 是否为单色 SVG（裸露渲染时需随明暗主题着色）
+bool kcToolLogoIsMonochrome(AiToolType tool) => !kcToolLogoAsset(tool).endsWith('-color.svg');
+
+/// 工具 logo。默认带圆形白底；`bare: true` 时透明裸露显示（用于侧栏，无圆形背景与边框，深色下自动适配单色图标）。
+/// Claude Desktop 在右下角叠一个小屏幕角标，与 Claude Code 区分。
 class KcToolLogo extends StatelessWidget {
-  const KcToolLogo({super.key, required this.tool, this.size = 18, this.logoSize});
+  const KcToolLogo({
+    super.key,
+    required this.tool,
+    this.size = 18,
+    this.logoSize,
+    this.bare = false,
+  });
 
   final AiToolType tool;
   final double size;
   final double? logoSize;
+  final bool bare;
 
   @override
   Widget build(BuildContext context) {
-    final inner = logoSize ?? (size * 0.7).roundToDouble();
-    final box = KcLogoBox(
-      size: size,
-      circle: true,
-      child: SvgPicture.asset(
-        kcToolLogoAsset(tool),
-        width: inner,
-        height: inner,
-        allowDrawingOutsideViewBox: true,
-      ),
+    final inner = logoSize ?? (bare ? (size * 0.88).roundToDouble() : (size * 0.7).roundToDouble());
+    final colorFilter = bare && kcToolLogoIsMonochrome(tool)
+        ? ColorFilter.mode(Theme.of(context).colorScheme.onSurface, BlendMode.srcIn)
+        : null;
+    final svg = SvgPicture.asset(
+      kcToolLogoAsset(tool),
+      width: inner,
+      height: inner,
+      colorFilter: colorFilter,
+      allowDrawingOutsideViewBox: true,
     );
+    final box = bare
+        ? SizedBox(width: size, height: size, child: Center(child: svg))
+        : KcLogoBox(size: size, circle: true, child: svg);
     if (tool != AiToolType.claudeDesktop) return box;
     final badgeW = (size * 0.5).clamp(7.0, 12.0);
+    final badgeBorderColor = bare ? context.kc.sidebar : KcLogo.containerBg;
     return SizedBox(
       width: size,
       height: size,
@@ -161,7 +176,7 @@ class KcToolLogo extends StatelessWidget {
               decoration: BoxDecoration(
                 color: KcToolColors.claudeDesktop,
                 borderRadius: BorderRadius.circular(1.5),
-                border: Border.all(color: KcLogo.containerBg, width: 1),
+                border: Border.all(color: badgeBorderColor, width: 1),
               ),
             ),
           ),
