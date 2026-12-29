@@ -549,3 +549,291 @@ Map<String, dynamic>? _jsonMap(Object? v) {
   }
   return null;
 }
+
+
+/// 本机自动扫描发现的候选 API 密钥
+class DiscoveredKey {
+  final String source;
+  final String envName;
+  final String keyValue;
+  final String? apiEndpoint;
+  final PlatformType platformType;
+  final String suggestedName;
+  final bool alreadyManaged;
+
+  const DiscoveredKey({
+    required this.source,
+    required this.envName,
+    required this.keyValue,
+    this.apiEndpoint,
+    required this.platformType,
+    required this.suggestedName,
+    this.alreadyManaged = false,
+  });
+
+  String get maskedPreview {
+    if (keyValue.length <= 8) return '••••••••';
+    final dash = keyValue.indexOf('-');
+    final prefix = (dash > 0 && dash <= 6) ? keyValue.substring(0, dash + 1) : keyValue.substring(0, 3);
+    return prefix + '••••' + keyValue.substring(keyValue.length - 4);
+  }
+}
+
+extension LocalKeyDiscovery on ImportService {
+  static const Map<String, String> _knownEnvToPlatformId = {
+    'ANTHROPIC_AUTH_TOKEN': 'anthropic',
+    'ANTHROPIC_API_KEY': 'anthropic',
+    'OPENAI_API_KEY': 'openAI',
+    'DEEPSEEK_API_KEY': 'deepSeek',
+    'DASHSCOPE_API_KEY': 'bailian',
+    'GEMINI_API_KEY': 'gemini',
+    'GOOGLE_API_KEY': 'gemini',
+    'ZHIPU_API_KEY': 'zhipu',
+    'BIGMODEL_API_KEY': 'zhipu',
+    'MOONSHOT_API_KEY': 'kimi',
+    'KIMI_API_KEY': 'kimi',
+    'SILICONFLOW_API_KEY': 'siliconFlow',
+    'MINIMAX_API_KEY': 'minimax',
+    'OPENROUTER_API_KEY': 'openRouter',
+    'GROQ_API_KEY': 'groq',
+    'FIREWORKS_API_KEY': 'fireworks',
+    'CEREBRAS_API_KEY': 'cerebras',
+    'SAMBANOVA_API_KEY': 'sambanova',
+    'DEEPINFRA_API_KEY': 'deepinfra',
+    'ARK_API_KEY': 'volcengine',
+    'VOLCENGINE_API_KEY': 'volcengine',
+    'XAI_API_KEY': 'xai',
+    'PERPLEXITY_API_KEY': 'perplexity',
+    'MISTRAL_API_KEY': 'mistral',
+    'MODELSCOPE_API_KEY': 'modelScope',
+  };
+
+  /// 扫描本机常见 CLI 配置（Claude / Codex / Gemini / OpenClaw）、Shell 环境（~/.zshrc 等）以及指定 .env 文件。
+  Future<List<DiscoveredKey>> scanLocalKeys({
+    String? homeDirOverride,
+    List<String> extraEnvFiles = const [],
+    Set<String>? existingPlaintextKeys,
+  }) async {
+    final home = homeDirOverride ?? Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'] ?? '';
+    final managed = existingPlaintextKeys ?? await _loadExistingPlaintextKeySet();
+    final seenValues = <String>{};
+    final results = <DiscoveredKey>[];
+
+    void collect({
+      required String source,
+      required String envName,
+      required String rawValue,
+      String? endpoint,
+      String? providerHint,
+    }) {
+      final value = rawValue.trim();
+      if (!_looksLikeApiKey(value)) return;
+      if (!seenValues.add(value)) return;
+      final platform = _inferPlatform(envName: envName, value: value, endpoint: endpoint, providerHint: providerHint);
+      results.add(DiscoveredKey(
+        source: source,
+        envName: envName,
+        keyValue: value,
+        apiEndpoint: endpoint,
+        platformType: platform,
+        suggestedName: platform.value + ' (' + source.split('/').last + ')',
+        alreadyManaged: managed.contains(value),
+      ));
+    }
+
+    if (home.isNotEmpty) {
+      // 1. ~/.claude/settings.json
+      _scanJsonFile(home + '/.claude/settings.json', '~/.claude/settings.json', (json) {
+        final env = json['env'];
+        if (env is Map) {
+          final baseUrl = env['ANTHROPIC_BASE_URL']?.toString();
+          for (final k in const ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY']) {
+            final v = env[k]?.toString();
+            if (v != null && v.isNotEmpty) {
+              collect(source: '~/.claude/settings.json', envName: k, rawValue: v, endpoint: baseUrl);
+            }
+          }
+        }
+      });
+
+      // 2. ~/.codex/auth.json
+      _scanJsonFile(home + '/.codex/auth.json', '~/.codex/auth.json', (json) {
+        final v = json['OPENAI_API_KEY']?.toString();
+        if (v != null && v.isNotEmpty) {
+          collect(source: '~/.codex/auth.json', envName: 'OPENAI_API_KEY', rawValue: v);
+        }
+      });
+
+      // 3. ~/.gemini/.env
+      _scanEnvStyleFile(home + '/.gemini/.env', '~/.gemini/.env', collect);
+
+      // 4. ~/.openclaw/openclaw.json
+      _scanJsonFile(home + '/.openclaw/openclaw.json', '~/.openclaw/openclaw.json', (json) {
+        final models = json['models'];
+        final providers = models is Map ? models['providers'] : null;
+        if (providers is Map) {
+          for (final entry in providers.entries) {
+            final p = entry.value;
+            if (p is Map) {
+              final apiKey = p['apiKey']?.toString();
+              final baseUrl = p['baseUrl']?.toString();
+              if (apiKey != null && apiKey.isNotEmpty) {
+                collect(
+                  source: '~/.openclaw/openclaw.json',
+                  envName: entry.key.toString(),
+                  rawValue: apiKey,
+                  endpoint: baseUrl,
+                  providerHint: entry.key.toString(),
+                );
+              }
+            }
+          }
+        }
+      });
+
+      // 5. Shell profiles (~/.zshrc, ~/.zprofile, ~/.bash_profile, ~/.bashrc)
+      for (final rc in const ['.zshrc', '.zprofile', '.bash_profile', '.bashrc']) {
+        _scanEnvStyleFile(home + '/' + rc, '~/' + rc, collect);
+      }
+    }
+
+    // 6. 用户额外指定的 .env 文件
+    for (final envPath in extraEnvFiles) {
+      final display = (home.isNotEmpty && envPath.startsWith(home))
+          ? '~' + envPath.substring(home.length)
+          : envPath;
+      _scanEnvStyleFile(envPath, display, collect);
+    }
+
+    return results;
+  }
+
+  Future<Set<String>> _loadExistingPlaintextKeySet() async {
+    final out = <String>{};
+    try {
+      final keys = await _databaseService.getAllKeys();
+      final encryptionKey = await _authService.getEncryptionKey();
+      for (final k in keys) {
+        for (final entry in k.keyEntries) {
+          var v = entry.value;
+          if (v.startsWith('{') && encryptionKey != null) {
+            try {
+              v = await _cryptService.decrypt(v, encryptionKey);
+            } catch (_) {}
+          }
+          if (v.isNotEmpty && !v.startsWith('{')) out.add(v.trim());
+        }
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  void _scanJsonFile(String filePath, String sourceLabel, void Function(Map<String, dynamic>) onParsed) {
+    try {
+      final f = File(filePath);
+      if (!f.existsSync()) return;
+      final decoded = jsonDecode(f.readAsStringSync());
+      if (decoded is Map<String, dynamic>) onParsed(decoded);
+    } catch (_) {}
+  }
+
+  void _scanEnvStyleFile(
+    String filePath,
+    String sourceLabel,
+    void Function({required String source, required String envName, required String rawValue, String? endpoint, String? providerHint}) collect,
+  ) {
+    try {
+      final f = File(filePath);
+      if (!f.existsSync()) return;
+      final lines = f.readAsLinesSync();
+      final vars = <String, String>{};
+      final lineRe = RegExp(r'^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$');
+      for (final rawLine in lines) {
+        final trimmed = rawLine.trim();
+        if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
+        final m = lineRe.firstMatch(trimmed);
+        if (m == null) continue;
+        final k = m.group(1)!;
+        var v = m.group(2)!.trim();
+        // 先提取引号内值（兼容引号后带行尾注释），否则去掉行尾注释
+        if (v.startsWith('"') && v.indexOf('"', 1) > 0) {
+          v = v.substring(1, v.indexOf('"', 1));
+        } else if (v.startsWith("'") && v.indexOf("'", 1) > 0) {
+          v = v.substring(1, v.indexOf("'", 1));
+        } else {
+          final hashIdx = v.indexOf(' #');
+          if (hashIdx > 0) v = v.substring(0, hashIdx).trim();
+        }
+        vars[k] = v;
+      }
+      for (final entry in vars.entries) {
+        final keyUpper = entry.key.toUpperCase();
+        final isKnown = _knownEnvToPlatformId.containsKey(keyUpper);
+        final looksLikeKeyVar = keyUpper.endsWith('_API_KEY') || keyUpper.endsWith('_AUTH_TOKEN');
+        if (!isKnown && !looksLikeKeyVar) continue;
+        String? endpoint;
+        if (keyUpper.startsWith('ANTHROPIC_')) {
+          endpoint = vars['ANTHROPIC_BASE_URL'];
+        } else if (keyUpper.startsWith('OPENAI_')) {
+          endpoint = vars['OPENAI_BASE_URL'];
+        } else if (keyUpper.startsWith('GEMINI_') || keyUpper.startsWith('GOOGLE_')) {
+          endpoint = vars['GOOGLE_GEMINI_BASE_URL'];
+        }
+        collect(source: sourceLabel, envName: entry.key, rawValue: entry.value, endpoint: endpoint);
+      }
+    } catch (_) {}
+  }
+
+  bool _looksLikeApiKey(String v) {
+    if (v.length < 12) return false;
+    if (v.startsWith(r'$') || v.contains(r'${')) return false;
+    final lower = v.toLowerCase();
+    if (lower.contains('your_') || lower.contains('your-') || lower.contains('replace_me') || lower == 'changeme' || lower.contains('example')) {
+      return false;
+    }
+    return !v.contains(' ');
+  }
+
+  PlatformType _resolvePlatform(String id) => PlatformRegistry.get(id) ?? PlatformType.dynamic(id: id, value: id, iconName: 'key', color: PlatformType.custom.color);
+
+  PlatformType _inferPlatform({
+    required String envName,
+    required String value,
+    String? endpoint,
+    String? providerHint,
+  }) {
+    final ep = (endpoint ?? '').toLowerCase();
+    if (ep.contains('deepseek.com')) return PlatformType.deepSeek;
+    if (ep.contains('bigmodel.cn')) return _resolvePlatform('zhipu');
+    if (ep.contains('dashscope.aliyuncs.com')) return _resolvePlatform('bailian');
+    if (ep.contains('siliconflow.cn')) return _resolvePlatform('siliconFlow');
+    if (ep.contains('moonshot.cn') || ep.contains('kimi.com') || ep.contains('kimi.ai')) return _resolvePlatform('kimi');
+    if (ep.contains('minimaxi.com') || ep.contains('minimax.cn')) return _resolvePlatform('minimax');
+    if (ep.contains('openrouter.ai')) return _resolvePlatform('openRouter');
+    if (ep.contains('volces.com')) return _resolvePlatform('volcengine');
+    if (ep.contains('groq.com')) return _resolvePlatform('groq');
+    if (ep.contains('fireworks.ai')) return _resolvePlatform('fireworks');
+    if (ep.contains('cerebras.ai')) return _resolvePlatform('cerebras');
+    if (ep.contains('sambanova.ai')) return _resolvePlatform('sambanova');
+    if (ep.contains('deepinfra.com')) return _resolvePlatform('deepinfra');
+    if (ep.contains('api.anthropic.com')) return PlatformType.anthropic;
+    if (ep.contains('api.openai.com')) return PlatformType.openAI;
+
+    if (value.startsWith('sk-ant-')) return PlatformType.anthropic;
+    if (value.startsWith('sk-or-')) return _resolvePlatform('openRouter');
+    if (value.startsWith('gsk_')) return _resolvePlatform('groq');
+    if (value.startsWith('AIza')) return PlatformType.google;
+
+    final byEnv = _knownEnvToPlatformId[envName.toUpperCase()];
+    if (byEnv != null) return _resolvePlatform(byEnv);
+
+    if (providerHint != null && providerHint.isNotEmpty) {
+      final h = providerHint.toLowerCase();
+      if (h.contains('deepseek')) return PlatformType.deepSeek;
+      if (h.contains('anthropic') || h.contains('claude')) return PlatformType.anthropic;
+      if (h.contains('openai')) return PlatformType.openAI;
+      if (h.contains('gemini') || h.contains('google')) return PlatformType.google;
+    }
+    return PlatformType.custom;
+  }
+}

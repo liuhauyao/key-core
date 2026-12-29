@@ -7,6 +7,7 @@ import '../../viewmodels/key_manager_viewmodel.dart';
 import '../widgets/key_card.dart';
 import '../widgets/kc_manage_scaffold.dart';
 import '../widgets/key_details_dialog.dart';
+import '../widgets/local_key_discovery_dialog.dart';
 import '../widgets/app_switcher.dart';
 import '../widgets/confirm_dialog.dart';
 import '../widgets/kc_toast.dart';
@@ -546,6 +547,13 @@ class _MainScreenState extends State<MainScreen> {
             tip: _isEditMode ? (localizations?.finishEdit ?? '完成编辑') : (localizations?.manageToggleTip ?? '管理：排序 / 置顶 / 删除'),
             active: _isEditMode,
             onPressed: () => _isEditMode ? _exitManage() : setState(() => _isEditMode = true),
+          ),
+          const SizedBox(width: KcSpace.x2),
+          iconButton(
+            key: const ValueKey('keyGrid.autoImport'),
+            icon: Icons.travel_explore_outlined,
+            tip: '自动发现并导入本机密钥（.env / ~/.zshrc / CLI 配置）',
+            onPressed: () => LocalKeyDiscoveryDialog.show(context, viewModel),
           ),
           const SizedBox(width: KcSpace.x2),
           iconButton(
