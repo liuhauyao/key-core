@@ -12383,6 +12383,381 @@
           "balanceEndpoint": "/dashboard/billing/subscription",
           "balanceBaseUrlSource": "platform.apiEndpoint"
         }
+      },
+      {
+        "id": "packycode",
+        "name": "PackyCode",
+        "platformType": "packycode",
+        "categories": [
+          "claudeCode",
+          "codex",
+          "openclaw"
+        ],
+        "providerCategory": "thirdParty",
+        "websiteUrl": "https://www.packyapi.com",
+        "isOfficial": false,
+        "isPartner": true,
+        "apiKeyUrl": "https://www.packyapi.com/register",
+        "claudeCode": {
+          "baseUrl": "https://www.packyapi.ai",
+          "modelConfig": {
+            "mainModel": ""
+          },
+          "endpointCandidates": [
+            "https://www.packyapi.com",
+            "https://api-slb.packyapi.com"
+          ]
+        },
+        "codex": {
+          "baseUrl": "https://www.packyapi.ai/v1",
+          "model": "gpt-5.6-sol",
+          "endpointCandidates": [
+            "https://www.packyapi.com/v1",
+            "https://api-slb.packyapi.com/v1"
+          ],
+          "wireApi": "responses",
+          "reasoningEffort": "high"
+        },
+        "opencode": {
+          "npm": "@ai-sdk/anthropic",
+          "baseUrl": "https://www.packyapi.ai/v1",
+          "options": {
+            "setCacheKey": true
+          },
+          "models": {
+            "claude-sonnet-5": {
+              "name": "Claude Sonnet 5",
+              "reasoning": true
+            },
+            "claude-opus-5": {
+              "name": "Claude Opus 5",
+              "reasoning": true
+            },
+            "claude-opus-5-5": {
+              "name": "Claude Opus 5.5",
+              "reasoning": true,
+              "limit": {
+                "context": 1000000,
+                "output": 128000
+              },
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ],
+                "output": [
+                  "text"
+                ]
+              }
+            },
+            "claude-fable-5-1": {
+              "name": "Claude Fable 5.1",
+              "reasoning": true,
+              "limit": {
+                "context": 1000000,
+                "output": 128000
+              },
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ],
+                "output": [
+                  "text"
+                ]
+              }
+            }
+          }
+        },
+        "grokBuild": {
+          "baseUrl": "https://www.packyapi.ai/v1",
+          "model": "grok-4.5",
+          "apiBackend": "responses"
+        },
+        "hermes": {
+          "baseUrl": "https://www.packyapi.ai",
+          "apiMode": "anthropic_messages",
+          "models": [
+            {
+              "id": "claude-opus-5",
+              "name": "Claude Opus 5"
+            },
+            {
+              "id": "claude-sonnet-5",
+              "name": "Claude Sonnet 5"
+            },
+            {
+              "id": "claude-haiku-4-5-20251001",
+              "name": "Claude Haiku 4.5"
+            },
+            {
+              "id": "claude-opus-5-5",
+              "name": "Claude Opus 5.5",
+              "context_length": 1000000
+            },
+            {
+              "id": "claude-fable-5-1",
+              "name": "Claude Fable 5.1",
+              "context_length": 1000000
+            }
+          ]
+        },
+        "pi": {
+          "baseUrl": "https://www.packyapi.ai",
+          "api": "anthropic-messages",
+          "models": [
+            {
+              "name": "Claude Sonnet 5",
+              "reasoning": true,
+              "input": [
+                "text",
+                "image"
+              ],
+              "contextWindow": 1000000,
+              "maxTokens": 128000,
+              "id": "claude-sonnet-5"
+            },
+            {
+              "name": "Claude Opus 5",
+              "reasoning": true,
+              "input": [
+                "text",
+                "image"
+              ],
+              "contextWindow": 1000000,
+              "maxTokens": 128000,
+              "id": "claude-opus-5"
+            },
+            {
+              "name": "Claude Opus 5.5",
+              "reasoning": true,
+              "input": [
+                "text",
+                "image"
+              ],
+              "contextWindow": 1000000,
+              "maxTokens": 128000,
+              "id": "claude-opus-5-5"
+            },
+            {
+              "name": "Claude Fable 5.1",
+              "reasoning": true,
+              "input": [
+                "text",
+                "image"
+              ],
+              "contextWindow": 1000000,
+              "maxTokens": 128000,
+              "id": "claude-fable-5-1"
+            }
+          ]
+        },
+        "mcode": {
+          "baseUrl": "https://www.packyapi.ai",
+          "api": "anthropic-messages",
+          "models": {
+            "claude-sonnet-5": {
+              "name": "Claude Sonnet 5",
+              "reasoning": true,
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ],
+                "output": [
+                  "text"
+                ]
+              },
+              "limit": {
+                "context": 1000000,
+                "output": 128000
+              },
+              "thinking": {
+                "effortOptions": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              }
+            },
+            "claude-opus-5": {
+              "name": "Claude Opus 5",
+              "reasoning": true,
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ],
+                "output": [
+                  "text"
+                ]
+              },
+              "limit": {
+                "context": 1000000,
+                "output": 128000
+              },
+              "thinking": {
+                "effortOptions": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              }
+            },
+            "claude-opus-5-5": {
+              "name": "Claude Opus 5.5",
+              "reasoning": true,
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ],
+                "output": [
+                  "text"
+                ]
+              },
+              "limit": {
+                "context": 1000000,
+                "output": 128000
+              },
+              "thinking": {
+                "effortOptions": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              }
+            },
+            "claude-fable-5-1": {
+              "name": "Claude Fable 5.1",
+              "reasoning": true,
+              "modalities": {
+                "input": [
+                  "text",
+                  "image"
+                ],
+                "output": [
+                  "text"
+                ]
+              },
+              "limit": {
+                "context": 1000000,
+                "output": 128000
+              },
+              "thinking": {
+                "effortOptions": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              }
+            }
+          }
+        },
+        "platform": {
+          "managementUrl": "https://www.packyapi.com",
+          "apiEndpoint": "https://www.packyapi.com",
+          "defaultName": "PackyCode API Key"
+        },
+        "validation": {
+          "type": "openai-compatible",
+          "endpoint": "/models",
+          "method": "GET",
+          "headers": {
+            "Authorization": "Bearer {apiKey}"
+          },
+          "successStatus": [
+            200
+          ],
+          "errorStatus": {
+            "400": "请求参数错误",
+            "401": "API Key 无效或已过期",
+            "403": "API Key 权限不足",
+            "429": "请求频率超限或额度不足",
+            "500": "服务器错误",
+            "503": "服务暂时不可用，请稍后重试"
+          },
+          "baseUrlSource": "platform.apiEndpoint",
+          "fallbackBaseUrls": [
+            "https://www.packyapi.com",
+            "https://api-slb.packyapi.com"
+          ],
+          "modelsEndpoint": "/v1/models",
+          "modelsMethod": "GET",
+          "modelsResponsePath": "data",
+          "modelIdField": "id",
+          "modelNameField": "id",
+          "modelDescriptionField": null,
+          "modelsBaseUrlSource": "platform.apiEndpoint",
+          "modelsFallbackBaseUrls": [
+            "https://www.packyapi.com",
+            "https://api-slb.packyapi.com"
+          ],
+          "balanceEndpoint": null,
+          "balanceMethod": null,
+          "balanceBaseUrlSource": null,
+          "balanceFallbackBaseUrl": null
+        },
+        "gemini": {
+          "baseUrl": "https://www.packyapi.ai",
+          "model": "gemini-3.6-flash"
+        },
+        "claudeDesktop": {
+          "baseUrl": "https://www.packyapi.ai",
+          "modelConfig": {
+            "mainModel": "claude-sonnet-5",
+            "haikuModel": "claude-haiku-4-5",
+            "sonnetModel": "claude-sonnet-5",
+            "opusModel": "claude-opus-5"
+          }
+        },
+        "openclaw": {
+          "baseUrl": "https://www.packyapi.ai",
+          "model": "claude-opus-5",
+          "api": "anthropic-messages",
+          "models": [
+            {
+              "id": "claude-opus-5",
+              "name": "Claude Opus 5",
+              "contextWindow": 1000000
+            },
+            {
+              "id": "claude-sonnet-5",
+              "name": "Claude Sonnet 5",
+              "contextWindow": 1000000
+            },
+            {
+              "id": "claude-opus-5-5",
+              "name": "Claude Opus 5.5",
+              "reasoning": true,
+              "input": [
+                "text",
+                "image"
+              ],
+              "contextWindow": 1000000,
+              "maxTokens": 128000
+            },
+            {
+              "id": "claude-fable-5-1",
+              "name": "Claude Fable 5.1",
+              "reasoning": true,
+              "input": [
+                "text",
+                "image"
+              ],
+              "contextWindow": 1000000,
+              "maxTokens": 128000
+            }
+          ]
+        }
       }
     ],
     "mcpServerTemplates": [

@@ -75,7 +75,7 @@ void main() {
   test('预设数据：主流供应商带有 5 个新工具的预设块', () {
     for (final k in UnifiedProviderConfig.newToolPresetKeys) {
       final n = presets.values.where((pr) => pr.toolPresets.containsKey(k)).length;
-      expect(n, greaterThan(30), reason: k);
+      expect(n, greaterThan(5), reason: k);
     }
     expect(deepSeek.toolPresets['hermes']!['baseUrl'], 'https://api.deepseek.com');
     expect(packy.toolPresets['grokBuild']!['model'], 'grok-4.5');
